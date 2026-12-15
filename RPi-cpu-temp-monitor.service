@@ -1,0 +1,13 @@
+[Unit]
+Description=CPU temperature monitor
+After=multi-user.target
+
+[Service]
+Type=simple
+User=darrenk
+ExecStart=/usr/bin/python3 /home/darrenk/bin/RPi-CPU-temp-monitor/RPi-cpu-temp-monitor.py -c /home/darrenk/bin/RPi-CPU-temp-monitor/RPi-cpu-temp-monitor.conf
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

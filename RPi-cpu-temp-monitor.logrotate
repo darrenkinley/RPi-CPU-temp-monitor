@@ -1,0 +1,19 @@
+# logrotate rule for the CPU temperature monitor's alert log.
+# Install: sudo cp RPi-cpu-temp-monitor.logrotate /etc/logrotate.d/RPi-cpu-temp-monitor
+#
+# Rotated daily; rotated files older than 31 days are deleted.
+# No restart is needed: the monitor reopens the file after it is rotated.
+/home/darrenk/bin/RPi-CPU-temp-monitor/RPi-cpu-temp-monitor.log {
+    # The folder is writable by its group, so logrotate must act as the owner.
+    su darrenk darrenk
+    daily
+    rotate 31
+    maxage 31
+    dateext
+    dateformat -%Y%m%d
+    compress
+    delaycompress
+    missingok
+    notifempty
+    create 0664 darrenk darrenk
+}
