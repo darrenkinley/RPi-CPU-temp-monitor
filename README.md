@@ -33,8 +33,9 @@ Example log:
 | `RPi-cpu-temp-monitor.conf` | Its settings (see [Configuration](#configuration)). |
 | `RPi-cpu-temp-monitor.service` | systemd unit that runs it at boot. |
 | `RPi-cpu-temp-monitor.logrotate` | Rotates the log daily and deletes rotated logs after 31 days. |
-| `frame_display_message.py` | Shows or clears a message on the picframe3 picture frame. |
-| `desktop_notify.sh` | Sends a desktop notification, or skips quietly when there is no desktop. |
+| `notify-frame.py` | Shows or clears a message on the picframe3 picture frame. |
+| `notify-desktop.sh` | Sends a desktop notification, or skips quietly when there is no desktop. |
+| `notify-email.py` | Sends an email through Gmail (see [Email notifications](#email-notifications)). |
 | `RPi-cpu-temp-monitor.log` | The log file (created when first written; not in git). |
 
 ## Requirements
@@ -44,11 +45,13 @@ Example log:
 - `logrotate` (installed on Raspberry Pi OS by default).
 - For the picture-frame warning: picframe3, with
   `viewer.overlay_image: /dev/shm/picframe-overlay.png` in
-  `~/.config/picframe3/config.yaml`. `frame_display_message.py` runs with
+  `~/.config/picframe3/config.yaml`. `notify-frame.py` runs with
   picframe3's own Python (`~/.local/share/picframe3/venv`), which has Pillow,
   and uses the DejaVu Sans Bold font.
 - For desktop notifications (optional): see
   [Desktop notifications](#desktop-notifications).
+- For email notifications (optional): a Gmail account with an app password;
+  see [Email notifications](#email-notifications).
 
 ## Installation
 
@@ -150,11 +153,11 @@ Examples:
 
 ```ini
 # Warning on the picture frame, cleared when it cools down
-trigger_command_high = /home/darrenk/bin/RPi-CPU-temp-monitor/frame_display_message.py "CPU at {temp}°C"
-trigger_command_low  = /home/darrenk/bin/RPi-CPU-temp-monitor/frame_display_message.py --clear
+trigger_command_high = /home/darrenk/bin/RPi-CPU-temp-monitor/notify-frame.py "CPU at {temp}°C"
+trigger_command_low  = /home/darrenk/bin/RPi-CPU-temp-monitor/notify-frame.py --clear
 
 # Desktop notification plus the frame warning
-trigger_command_high = /home/darrenk/bin/RPi-CPU-temp-monitor/desktop_notify.sh -u critical "CPU temperature high" "CPU at {temp}°C (limit {threshold_high}°C)"; /home/darrenk/bin/RPi-CPU-temp-monitor/frame_display_message.py "CPU at {temp}°C"
+trigger_command_high = /home/darrenk/bin/RPi-CPU-temp-monitor/notify-desktop.sh -u critical "CPU temperature high" "CPU at {temp}°C (limit {threshold_high}°C)"; /home/darrenk/bin/RPi-CPU-temp-monitor/notify-frame.py "CPU at {temp}°C"
 ```
 
 When several commands are joined with `;`, the logged exit status is the last
@@ -162,14 +165,14 @@ one's.
 
 ### Picture frame messages
 
-`frame_display_message.py` writes `/dev/shm/picframe-overlay.png`, which
+`notify-frame.py` writes `/dev/shm/picframe-overlay.png`, which
 picframe3 draws over the current photo or video within about a second;
 `--clear` deletes it. The message stays up until cleared.
 
 ```bash
-./frame_display_message.py "CPU at 85°C"
-./frame_display_message.py --position top --font-size 120 --font-color black --backdrop light "Hello"
-./frame_display_message.py --clear
+./notify-frame.py "CPU at 85°C"
+./notify-frame.py --position top --font-size 120 --font-color black --backdrop light "Hello"
+./notify-frame.py --clear
 ```
 
 Options: `--position top|center|bottom` (default center),
@@ -178,7 +181,7 @@ red), `--backdrop dark|light|solid|white|none` (default dark).
 
 ### Desktop notifications
 
-`desktop_notify.sh [-u low|normal|critical] SUMMARY [BODY]` shows a
+`notify-desktop.sh [-u low|normal|critical] SUMMARY [BODY]` shows a
 notification only when all of these hold:
 
 - `notify-send` is installed: `sudo apt install libnotify-bin`
@@ -215,3 +218,45 @@ Example cron job, which stays silent:
   then is not cleared until the next alert has come and gone.
 - `--once` cannot clear an alert, because a single check has no earlier alert.
 - Only one sensor is read (`thermal_zone0` is the CPU on a Raspberry Pi).
+
+## Email notifications
+
+`notify-email.py [-c CONFIG] [-s SUBJECT] BODY` sends a plain-text email
+through Gmail. It uses only the Python standard library and reads its
+settings from the `[email]` section of `RPi-cpu-temp-monitor.conf`.
+
+Setup:
+
+1. Turn on 2-Step Verification for the Gmail account that will send, then
+   create an app password at <https://myaccount.google.com/apppasswords>.
+   (A spare Gmail account just for sending keeps your main password off
+   the Pi.)
+2. Store the app password where only you can read it (it is not in the
+   config file, which is in git):
+
+   ```sh
+   mkdir -p ~/.config/notify-email
+   install -m 600 /dev/null ~/.config/notify-email/gmail-app-password
+   nano ~/.config/notify-email/gmail-app-password
+   ```
+
+3. In `[email]`, set `to` (the recipient) and `username` (the sending
+   Gmail address).
+4. Test it:
+
+   ```sh
+   ./notify-email.py -s "Test" "Hello from the Pi"
+   ```
+
+5. Add it to a trigger, joined with `;`:
+
+   ```ini
+   trigger_command_high = /home/darrenk/bin/RPi-CPU-temp-monitor/notify-email.py -s "CPU temperature high" "CPU at {temp}°C (limit {threshold_high}°C)"; /home/darrenk/bin/RPi-CPU-temp-monitor/notify-frame.py "CPU at {temp}°C"
+   ```
+
+   Then restart the service. An email goes out on each alert, so with
+   `cooldown_interval = 60` a long hot spell sends one a minute.
+
+It exits 0 when the email is sent or when email is not set up yet, and 1
+when sending fails (wrong app password, no network). The reason is written
+to stderr, which the monitor logs to `alert_file` when `log_level = DEBUG`.

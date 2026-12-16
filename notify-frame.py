@@ -5,8 +5,14 @@ picframe3 draws /dev/shm/picframe-overlay.png over the photo or video
 (viewer.overlay_image in ~/.config/picframe3/config.yaml) within about a
 second, and removes it when the file is deleted.
 
-From another Python program:
-    from frame_display_message import show_alert, clear_alert
+From another Python program (the hyphen in the file name rules out a
+plain import, so load it by path):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "notify_frame", "/home/darrenk/bin/RPi-CPU-temp-monitor/notify-frame.py")
+    notify_frame = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(notify_frame)
+    show_alert, clear_alert = notify_frame.show_alert, notify_frame.clear_alert
     show_alert("CPU at 85°C", font_size=100, font_color="red",
                backdrop="dark", position="bottom")
     clear_alert()

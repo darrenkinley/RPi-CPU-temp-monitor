@@ -1,7 +1,7 @@
 #!/bin/sh
 # Show a desktop notification, or skip quietly when that is not possible.
 #
-# Usage: desktop_notify.sh [-u low|normal|critical] SUMMARY [BODY]
+# Usage: notify-desktop.sh [-u low|normal|critical] SUMMARY [BODY]
 #
 # Meant for the CPU temperature monitor's trigger commands. It always exits 0,
 # so a missing desktop never counts as a failed trigger; the reason it skipped
