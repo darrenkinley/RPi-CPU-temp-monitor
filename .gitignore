@@ -3,3 +3,5 @@
 *.log-*
 # Python bytecode cache
 __pycache__/
+# Alert state (exists only while an alert is open)
+*.state

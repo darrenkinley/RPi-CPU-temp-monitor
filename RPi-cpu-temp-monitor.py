@@ -12,6 +12,10 @@ Periodically reads the CPU temperature.
 Between the two thresholds nothing happens, so the reading cannot flap
 between alert and clear around a single value.
 
+An open alert is recorded in a state file next to the config file (same
+name, .state in place of .conf), which exists only while the alert is
+open. So an alert raised before a restart, or by --once, is still cleared.
+
 Usage:
     RPi-cpu-temp-monitor.py [-c CONFIG] [--once] [--quiet]
 """
@@ -57,6 +61,8 @@ def load_config(path):
         "trigger_command_high": s.get("trigger_command_high", "").strip(),
         "trigger_command_low": s.get("trigger_command_low", "").strip(),
         "trigger_timeout": s.getfloat("trigger_timeout", 30),
+        # Exists while an alert is open; survives restarts and reboots.
+        "state_file": Path(path).resolve().with_suffix(".state"),
     }
     if cfg["threshold_c_high"] is None or not cfg["alert_file"]:
         sys.exit("Config must set threshold_c_high and alert_file in [monitor]")
@@ -141,44 +147,71 @@ def record_event(cfg, message, trigger_key, temp_c):
         log.debug("%s output: %s", trigger_key, out)
 
 
-def check_once(cfg, alerting=False, log_normal=False):
+def set_alert_state(cfg, temp_c):
+    """Record that an alert is open, so a restart can still clear it."""
+    path = cfg["state_file"]
+    if path.exists():
+        return
+    try:
+        path.write_text(f"{datetime.now().isoformat(timespec='seconds')} "
+                        f"alert open at {temp_c:.1f}C\n")
+    except OSError as e:
+        log.error("Cannot write state file %s: %s", path, e)
+
+
+def clear_alert_state(cfg):
+    try:
+        cfg["state_file"].unlink(missing_ok=True)
+    except OSError as e:
+        log.error("Cannot remove state file %s: %s", cfg["state_file"], e)
+
+
+def check_once(cfg, may_clear=True, log_normal=False):
     """Check temperature once and act on it.
 
-    alerting says whether an alert is outstanding (not yet cleared).
+    Whether an alert is open comes from the state file, so an alert from
+    before a restart, or from a --once run, is cleared too.
+    may_clear=False never clears an alert (used by --once).
     log_normal writes an entry to the alert log even when not over the
     high threshold (used by --once).
-    Returns (over_high, alerting_after_this_check).
+    Returns True if over threshold_c_high.
     """
     temp_c = read_temp_c(cfg["sensor_path"])
     high, low = cfg["threshold_c_high"], cfg["threshold_c_low"]
     log.debug("CPU temperature %.1fC (high %.1fC, low %.1fC)", temp_c, high, low)
     if temp_c > high:
+        # Recorded before the trigger runs, so its message is never left
+        # up without a record.
+        set_alert_state(cfg, temp_c)
         record_event(cfg, f"CPU temperature {temp_c:.1f}C exceeds threshold "
                           f"{high:.1f}C", "trigger_command_high", temp_c)
-        return True, True
-    if alerting and temp_c <= low:
+        return True
+    if may_clear and temp_c <= low and cfg["state_file"].exists():
         record_event(cfg, f"CPU temperature {temp_c:.1f}C back down to "
                           f"threshold {low:.1f}C or below; cleared",
                      "trigger_command_low", temp_c)
-        return False, False
+        clear_alert_state(cfg)
+        return False
     if log_normal:
         write_log_entry(cfg, f"CPU temperature {temp_c:.1f}C OK, not above "
                              f"threshold {high:.1f}C (--once check)",
                         level=logging.INFO)
-    return False, alerting
+    return False
 
 
 def run(cfg):
     log.info("Starting: high=%.1fC low=%.1fC check=%ss cooldown=%ss "
-             "alert_file=%s high_cmd=%s low_cmd=%s",
+             "alert_file=%s state_file=%s high_cmd=%s low_cmd=%s",
              cfg["threshold_c_high"], cfg["threshold_c_low"],
              cfg["check_interval"], cfg["cooldown_interval"], cfg["alert_file"],
-             cfg["trigger_command_high"] or "(none)",
+             cfg["state_file"], cfg["trigger_command_high"] or "(none)",
              cfg["trigger_command_low"] or "(none)")
-    alerting = False
+    if cfg["state_file"].exists():
+        log.info("Alert still open from before (%s); it is cleared at or "
+                 "below %.1fC", cfg["state_file"], cfg["threshold_c_low"])
     while not stop_event.is_set():
         try:
-            exceeded, alerting = check_once(cfg, alerting)
+            exceeded = check_once(cfg)
         except Exception:
             log.exception("Temperature check failed")
             exceeded = False
@@ -215,7 +248,8 @@ def main():
                     help="check one time, write the finding to alert_file "
                          "and exit (exit code 1 if over threshold_c_high, 2 if "
                          "the check failed); "
-                         "never runs trigger_command_low")
+                         "never runs trigger_command_low, but an alert it "
+                         "raises is cleared later by the running service")
     ap.add_argument("-q", "--quiet", action="store_true",
                     help="print nothing to the screen; findings still go to "
                          "alert_file (a config file that cannot be read is "
@@ -227,7 +261,7 @@ def main():
 
     if args.once:
         try:
-            exceeded, _ = check_once(cfg, log_normal=True)
+            exceeded = check_once(cfg, may_clear=False, log_normal=True)
         except Exception as e:
             # Record the failure in the log file too, so --quiet runs leave
             # a trace; exit 2 so callers can tell it from "too hot".

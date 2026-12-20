@@ -36,6 +36,11 @@ Every `check_interval` seconds the monitor reads the kernel's thermal sensor
 | At or below `threshold_c_low`, after an alert | A "cleared" line is written and `trigger_command_low` runs, once. |
 | In between | Nothing. The gap stops it flapping between alert and clear. |
 
+While an alert is open, the file `RPi-cpu-temp-monitor.state` exists next to
+the config file (same name, `.state` in place of `.conf`). It survives
+restarts and reboots, so an alert raised before the service restarted is
+still cleared. Deleting it by hand forgets the open alert.
+
 Example log:
 
 ```
@@ -368,7 +373,7 @@ RPi-cpu-temp-monitor.py [-c CONFIG] [--once] [--quiet]
 | Option | Meaning |
 |---|---|
 | `-c`, `--config` | Config file (default: `RPi-cpu-temp-monitor.conf` next to the script). |
-| `--once` | Check once, log the finding (also when OK), and exit with 0 (OK), 1 (over `threshold_c_high`) or 2 (check failed). Never runs `trigger_command_low`. |
+| `--once` | Check once, log the finding (also when OK), and exit with 0 (OK), 1 (over `threshold_c_high`) or 2 (check failed). Never runs `trigger_command_low`, but an alert it raises is cleared later by the running service. |
 | `-q`, `--quiet` | Print nothing; findings still go to the log file. A config that cannot be read is still reported. Not recommended for the service, whose messages belong in the journal. |
 
 Example cron job, which stays silent:
@@ -379,7 +384,6 @@ Example cron job, which stays silent:
 
 ## Limitations
 
-- An alert is forgotten when the service restarts: a frame message left up
-  then is not cleared until the next alert has come and gone.
-- `--once` cannot clear an alert, because a single check has no earlier alert.
+- `--once` never clears an alert. An alert it raises is still recorded in
+  the `.state` file, so the running service clears it later.
 - Only one sensor is read (`thermal_zone0` is the CPU on a Raspberry Pi).
